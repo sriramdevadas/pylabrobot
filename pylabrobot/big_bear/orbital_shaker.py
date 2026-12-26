@@ -16,6 +16,7 @@ CR = "\r"
 # Replies to the status poll, with the comma that daisy-chain mode puts before them.
 STOPPED = ",STOP"  # at rest, after the home search
 MOVING = (",RAMP", ",RUN")  # ",RAMP+", ",RAMP-" and ",RAMP" while the speed changes
+STATUSES = (",RAMP+", ",RAMP-", ",RAMP", ",RUN", STOPPED)
 
 MIN_RPM = 60
 MAX_RPM = 3570
@@ -234,6 +235,7 @@ class BigBearOrbitalShaker:
 
     Raises:
       BigBearError: The nest does not confirm the speed, or does not report that it moves.
+        In the second case a stop is sent first, but not waited for.
     """
     self._validate_device_id(device_id)
     await self._set_acceleration(device_id, acceleration)
@@ -242,6 +244,7 @@ class BigBearOrbitalShaker:
     await self._send(self._address(device_id) + "G")
     reply = await self._poll(device_id)
     if not reply.startswith(MOVING):
+      await self._send(self._address(device_id) + "S")  # it may move although its answer was lost
       raise BigBearError(
         title="Starting the shaker failed", message=f"nest {device_id} answered {reply!r}"
       )
@@ -274,6 +277,25 @@ class BigBearOrbitalShaker:
       await self._send(self._address(device_id) + "F")
     for device_id in range(1, self.num_shakers + 1):
       await self._wait_for_stop(device_id)
+
+  async def request_status(self, device_id: int = 1) -> str:
+    """Ask a nest what it is doing.
+
+    Returns:
+      "RUN" at the set speed, "STOP" at rest, or "RAMP+", "RAMP-" or "RAMP" while the speed
+      changes, also in the home search.
+
+    Raises:
+      BigBearError: The nest answers anything else, or nothing. After a power cut it sends the
+        question back until ``setup()``.
+    """
+    self._validate_device_id(device_id)
+    reply = await self._poll(device_id)
+    if reply not in STATUSES:
+      raise BigBearError(
+        title="Reading the status failed", message=f"nest {device_id} answered {reply!r}"
+      )
+    return reply.removeprefix(",")
 
   async def get_serial_number(self, device_id: int = 1) -> str:
     """Read the serial-number fields (Y, X, Z) of a nest and join them.

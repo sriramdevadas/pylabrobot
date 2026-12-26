@@ -72,8 +72,10 @@ class BigBearOrbitalShakerTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_start_shaking_raises_if_the_nest_does_not_move(self):
     for status in (",STOP", ",?:Q", ""):
+      shaker = make_shaker(PARAMETERS_SET + [status], num_shakers=2)
       with self.subTest(status=status), self.assertRaises(BigBearError):
-        await make_shaker(PARAMETERS_SET + [status]).start_shaking(rpm=750, acceleration=3)
+        await shaker.start_shaking(rpm=750, acceleration=3, device_id=2)
+      self.assertEqual(commands(shaker)[-3:], ["@2G", "@2Q", "@2S"])
 
   async def test_start_shaking_does_not_start_at_another_speed(self):
     for speed in (",V=3570", ""):
@@ -97,6 +99,22 @@ class BigBearOrbitalShakerTests(unittest.IsolatedAsyncioTestCase):
     await shaker.home_all()
     self.assertEqual(commands(shaker)[5:], ["@1F", "@2F", "@1Q", "@1Q", "@2Q"])
 
+  async def test_request_status_returns_the_status_without_the_comma(self):
+    for status in ("RAMP+", "RAMP-", "RAMP", "RUN", "STOP"):
+      shaker = make_shaker([f",{status}", f",{status}"], num_shakers=2)
+      with self.subTest(status=status):
+        self.assertEqual(await shaker.request_status(), status)
+        self.assertEqual(await shaker.request_status(device_id=2), status)
+        self.assertEqual(commands(shaker), ["@1Q", "@2Q"])
+
+  async def test_request_status_raises_for_any_other_reply(self):
+    # "@1Q": after a power cut the shaker sends the question back until setup()
+    for reply in ("@1Q", "STOP", ",RUN+", ",BUZZ", ",?:Q", ""):
+      with self.subTest(reply=reply), self.assertRaises(BigBearError):
+        await make_shaker([reply]).request_status()
+    with self.assertRaises(ValueError):
+      await make_shaker([]).request_status(device_id=2)
+
   async def test_an_older_reply_does_not_count(self):
     shaker = make_shaker(["", ",RAMP+", ",STOP"], unread=",STOP\r")
     await shaker.find_home()
@@ -104,6 +122,9 @@ class BigBearOrbitalShakerTests(unittest.IsolatedAsyncioTestCase):
 
     shaker = make_shaker(PARAMETERS_SET + [",RAMP+"], unread=",RUN\r")
     await shaker.start_shaking(rpm=750, acceleration=3)
+
+    shaker = make_shaker([",STOP"], unread=",RUN\r")
+    self.assertEqual(await shaker.request_status(), "STOP")
 
   async def test_the_wait_outlasts_the_longest_ramp_and_the_home_search(self):
     shaker = make_shaker(["", ",RAMP-", ",RAMP-", ",RAMP+", ",STOP"])
